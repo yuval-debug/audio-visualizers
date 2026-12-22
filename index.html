@@ -2,35 +2,84 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Audio Visualizer — Wireframe Water</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audio Visualizer — Restless Water Mesh</title>
     <style>
-        body {
-            margin: 0;
-            background: #000000;
-            color: #cfd8ff;
-            font-family: system-ui, -apple-system, sans-serif;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: 12px;
-            padding: 20px;
+        * {
+            box-sizing: border-box;
         }
-        canvas {
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
             background: #000000;
-            max-width: 100%;
+            color: #d8f8ff;
+            font-family: system-ui, -apple-system, sans-serif;
+        }
+        #canvas {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            display: block;
+            background: #000000;
+        }
+        .controls {
+            position: fixed;
+            top: 14px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 10;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            padding: 8px 14px;
+            border-radius: 10px;
+            background: rgba(5, 10, 20, 0.72);
+            border: 1px solid rgba(80, 220, 255, 0.25);
+            backdrop-filter: blur(6px);
+        }
+        input[type="file"] {
+            max-width: 210px;
+            font-size: 12px;
+        }
+        audio {
+            height: 32px;
+            max-width: 280px;
         }
     </style>
 </head>
 <body>
-    <input type="file" id="file" accept="audio/*">
-    <audio id="audio" controls></audio>
-    <canvas id="canvas" width="900" height="500"></canvas>
+    <div class="controls">
+        <input type="file" id="file" accept="audio/*">
+        <audio id="audio" controls></audio>
+    </div>
+    <canvas id="canvas"></canvas>
 
 <script>
 const file = document.getElementById("file"); // file uploader
 const audio = document.getElementById("audio"); // you play audio through this
 const canvas = document.getElementById("canvas"); // the tag we draw our visualizer to
 const ctx = canvas.getContext("2d"); // allows us to draw to the canvas
+
+function resizeCanvas() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+}
+resizeCanvas();
+window.addEventListener("resize", resizeCanvas);
+
+// Subtle fixed starfield in the upper sky
+const stars = Array.from({ length: 140 }, () => ({
+    x: Math.random(),
+    y: Math.random() * 0.42,
+    r: Math.random() * 1.3 + 0.3,
+    a: Math.random() * 0.65 + 0.15
+}));
 
 file.onchange = () => { // makes the function run whenever you upload a file
     if (!file.files.length) return; // only run if a file was selected
@@ -53,8 +102,8 @@ audio.onplay = () => { // upon playing the song
         source.connect(analyzer); // connect analyzer to the audio
         analyzer.connect(audioCtx.destination); // send to your speakers
 
-        analyzer.fftSize = 256; // 128 frequency bars
-        analyzer.smoothingTimeConstant = 0.82; // smooth water swell
+        analyzer.fftSize = 512; // 256 frequency bins for finer reactivity
+        analyzer.smoothingTimeConstant = 0.55; // lower = snappier, more sensitive response
 
         data = new Uint8Array(analyzer.frequencyBinCount); // array of frequencies!
 
@@ -70,71 +119,86 @@ function draw() { // define a function called 'draw'
     ctx.fillStyle = "#000000"; // clear with pure black
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    const cols = 52;
-    const rows = 38;
-    const fov = 340;
-    const horizonY = canvas.height * 0.28;
-    const spacingX = 24;
-    const spacingZ = 18;
-    const time = performance.now() * 0.004;
+    // Draw background stars
+    for (const s of stars) {
+        ctx.fillStyle = `rgba(210, 235, 255, ${s.a})`;
+        ctx.beginPath();
+        ctx.arc(s.x * canvas.width, s.y * canvas.height, s.r, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    const cols = 76;
+    const rows = 54;
+    const fov = Math.min(canvas.width, canvas.height) * 0.62;
+    const horizonY = canvas.height * 0.34;
+    const spacingX = (canvas.width / cols) * 1.55;
+    const spacingZ = (canvas.height / rows) * 0.72;
+    const time = performance.now() * 0.0055;
 
     const centerCol = (cols - 1) / 2;
-    const centerRow = rows * 0.35;
+    const centerRow = rows * 0.34;
 
-    // Average low/mid frequencies for central peaks & ripples
+    // Higher-sensitivity bass & low-mid energy
     let bassSum = 0;
-    const bassBins = Math.min(24, data.length);
+    const bassBins = Math.min(36, data.length);
     for (let b = 0; b < bassBins; b++) {
         bassSum += data[b];
     }
-    const bassEnergy = bassSum / (bassBins * 255);
+    const rawBass = bassSum / (bassBins * 255);
+    const bassEnergy = Math.min(1, Math.pow(rawBass * 1.45, 0.8));
 
     const points = [];
 
     for (let r = 0; r < rows; r++) {
         const rowPts = [];
-        const z = r * spacingZ + 40;
+        const z = r * spacingZ + 35;
         const scale = fov / (fov + z);
 
         for (let c = 0; c < cols; c++) {
             const dx = c - centerCol;
             const dz = r - centerRow;
-            const distFromCenter = Math.hypot(dx, dz * 1.15);
+            const normDist = Math.hypot(dx / (cols * 0.5), dz / (rows * 0.5));
+            const radialCells = Math.hypot(dx, dz * 1.1);
 
-            // Map distance from center into frequency bins so peaks rise near the middle
-            const binRatio = Math.min(1, distFromCenter / (cols * 0.55));
+            // Map radial distance into frequency bins with sensitivity boost
             const binIndex = Math.min(
                 data.length - 1,
-                Math.floor(binRatio * (data.length * 0.7))
+                Math.floor(Math.min(1, normDist * 0.9) * (data.length * 0.75))
             );
-            const freqAmp = data[binIndex] / 255;
+            const rawAmp = data[binIndex] / 255;
+            const amp = Math.min(1, Math.pow(rawAmp * 1.5, 0.75));
 
-            // Concentric water ripples + central peak lift
-            const ripple = Math.sin(distFromCenter * 0.55 - time * 1.4) * (8 + bassEnergy * 16);
-            const centralPeak = Math.exp(-Math.pow(distFromCenter / 9.5, 2)) * bassEnergy * 115;
-            const localWave = freqAmp * 55 * (1 - (r / rows) * 0.45);
-            const elevation = ripple + centralPeak + localWave;
+            // Dome bulge + expanding rings + restless audio peaks
+            const dome = Math.exp(-Math.pow(radialCells / 12.5, 2)) * (26 + bassEnergy * 155);
+            const ringWave = Math.sin(radialCells * 0.65 - time * 1.7) * (10 + bassEnergy * 28);
+            const choppyWave = Math.sin(c * 0.45 + time) * Math.cos(r * 0.35 - time * 0.8) * 10;
+            const freqSpike = amp * 125 * (1 - (r / rows) * 0.3);
+
+            const elevation = dome + ringWave + choppyWave + freqSpike;
+
+            // Slight horizon curve so the distant edge arcs like a wide horizon
+            const horizonCurve = Math.pow(dx / (cols * 0.5), 2) * 28 * (1 - r / rows);
 
             const sx = canvas.width / 2 + dx * spacingX * scale;
-            const sy = horizonY + (r * spacingZ * 0.65 - elevation) * scale;
+            const sy = horizonY + horizonCurve + (r * spacingZ * 0.85 - elevation) * scale;
 
-            const intensity = Math.min(1, freqAmp * 0.75 + (centralPeak / 115) * 0.75);
+            const intensity = Math.min(1, amp * 0.85 + (elevation / 170) * 0.65);
             rowPts.push({ x: sx, y: sy, intensity });
         }
 
         points.push(rowPts);
     }
 
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 1.05;
 
     for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
             const p = points[r][c];
-            // Shift from deep violet (265) to bright cyan (185) on high peaks
-            const hue = 265 - p.intensity * 80;
-            const lightness = 34 + p.intensity * 36;
-            const alpha = 0.45 + p.intensity * 0.5;
-            ctx.strokeStyle = `hsla(${hue}, 92%, ${lightness}%, ${alpha})`;
+            // Shift from deep blue/indigo (215) -> cyan (180) -> bright aqua-green (145) on strong peaks
+            const hue = 215 - p.intensity * 70;
+            const lightness = 42 + p.intensity * 32;
+            const alpha = 0.5 + p.intensity * 0.5;
+            ctx.strokeStyle = `hsla(${hue}, 95%, ${lightness}%, ${alpha})`;
 
             if (c + 1 < cols) {
                 ctx.beginPath();
