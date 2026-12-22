@@ -14,8 +14,8 @@
             width: 100%;
             height: 100%;
             overflow: hidden;
-            background: radial-gradient(circle at 50% 35%, #07192c 0%, #020812 75%);
-            color: #e6f9ff;
+            background: radial-gradient(circle at 50% 35%, #071b30 0%, #01060e 78%);
+            color: #e8fbff;
             font-family: system-ui, -apple-system, sans-serif;
         }
         #canvas {
@@ -38,8 +38,8 @@
             gap: 10px;
             padding: 8px 14px;
             border-radius: 12px;
-            background: rgba(4, 16, 30, 0.78);
-            border: 1px solid rgba(120, 225, 255, 0.3);
+            background: rgba(3, 14, 28, 0.82);
+            border: 1px solid rgba(125, 230, 255, 0.32);
             backdrop-filter: blur(8px);
         }
         input[type="file"] {
@@ -65,9 +65,8 @@ const audio = document.getElementById("audio");
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
 
-// Load the Bikini Bottom scene image so it stays baked into the globe
 const bgImage = new Image();
-bgImage.src = "image_94ce3c.jpg";
+bgImage.src = "./bikini-bottom.png";
 
 function resizeCanvas() {
     canvas.width = window.innerWidth;
@@ -87,12 +86,13 @@ let analyzer;
 let data;
 let isPlaying = false;
 let wavePhase = 0;
+let smoothEnergy = 0;
 
-const bubbles = Array.from({ length: 28 }, () => ({
+const bubbles = Array.from({ length: 42 }, () => ({
     xNorm: Math.random() * 1.6 - 0.8,
-    yNorm: Math.random() * 1.4 - 0.4,
-    r: Math.random() * 3.5 + 1.5,
-    speed: Math.random() * 0.004 + 0.002,
+    yNorm: Math.random() * 1.5 - 0.5,
+    r: Math.random() * 4.2 + 1.4,
+    speed: Math.random() * 0.006 + 0.0025,
     wobble: Math.random() * Math.PI * 2
 }));
 
@@ -105,8 +105,8 @@ function initAudioIfNeeded() {
         source.connect(analyzer);
         analyzer.connect(audioCtx.destination);
 
-        analyzer.fftSize = 256;
-        analyzer.smoothingTimeConstant = 0.65;
+        analyzer.fftSize = 1024;
+        analyzer.smoothingTimeConstant = 0.28;
 
         data = new Uint8Array(analyzer.frequencyBinCount);
     }
@@ -120,154 +120,163 @@ audio.onplay = () => {
 
 audio.onpause = () => {
     isPlaying = false;
+    smoothEnergy = 0;
 };
 
 audio.onended = () => {
     isPlaying = false;
+    smoothEnergy = 0;
 };
 
-function drawStillOrAnimatedFrame() {
+function render() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     const cx = canvas.width / 2;
-    const cy = canvas.height / 2 + 12;
+    const cy = canvas.height / 2 + 14;
+    const radius = Math.max(130, Math.min(canvas.width * 0.38, canvas.height * 0.4, 380));
 
-    const radius = Math.max(120, Math.min(canvas.width * 0.36, canvas.height * 0.38, 360));
-
-    let energy = 0;
+    let instantEnergy = 0;
     if (isPlaying && analyzer && data) {
         analyzer.getByteFrequencyData(data);
-        let sum = 0;
-        const count = Math.min(32, data.length);
-        for (let i = 0; i < count; i++) {
-            sum += data[i];
+
+        let weightedSum = 0;
+        let weightTotal = 0;
+        const sampleCount = Math.min(96, data.length);
+        for (let i = 0; i < sampleCount; i++) {
+            const weight = i < 24 ? 2.2 : 1.0;
+            weightedSum += (data[i] / 255) * weight;
+            weightTotal += weight;
         }
-        energy = Math.min(1, (sum / (count * 255)) * 1.65);
-        wavePhase += 0.06 + energy * 0.14;
+        const avg = weightedSum / weightTotal;
+        instantEnergy = Math.min(1, Math.pow(avg * 3.2, 0.45));
+        smoothEnergy = Math.max(instantEnergy, smoothEnergy * 0.86);
+        wavePhase += 0.04 + smoothEnergy * 0.26;
+    } else {
+        smoothEnergy = 0;
     }
 
-
-    const outerGlow = ctx.createRadialGradient(cx, cy, radius * 0.85, cx, cy, radius * 1.28);
-    outerGlow.addColorStop(0, `rgba(45, 200, 255, ${0.14 + energy * 0.18})`);
+    // Ambient outer glow around the globe
+    const outerGlow = ctx.createRadialGradient(cx, cy, radius * 0.82, cx, cy, radius * 1.35);
+    outerGlow.addColorStop(0, `rgba(30, 210, 255, ${0.12 + smoothEnergy * 0.28})`);
+    outerGlow.addColorStop(0.6, `rgba(10, 110, 190, ${0.06 + smoothEnergy * 0.12})`);
     outerGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = outerGlow;
     ctx.beginPath();
-    ctx.arc(cx, cy, radius * 1.28, 0, Math.PI * 2);
+    ctx.arc(cx, cy, radius * 1.35, 0, Math.PI * 2);
     ctx.fill();
 
+    // Clip inside the globe
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.clip();
 
+    // 1. Bikini Bottom scene behind the water visualizer
     if (bgImage.complete && bgImage.naturalWidth > 0) {
         const scale = Math.max((radius * 2) / bgImage.naturalWidth, (radius * 2) / bgImage.naturalHeight);
         const drawW = bgImage.naturalWidth * scale;
         const drawH = bgImage.naturalHeight * scale;
         ctx.drawImage(bgImage, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
     } else {
-        ctx.fillStyle = "#0b3b66";
+        ctx.fillStyle = "#08355e";
         ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
     }
 
+    // 2. Deep, sensitive water wave layers in front of Bikini Bottom
+    const baseWaterLineY = cy + radius * (0.18 - smoothEnergy * 0.52);
 
-    const baseWaterLineY = cy + radius * 0.14 - energy * radius * 0.08;
     const waveLayers = [
-        { amp: 10 + energy * 34, freq: 0.022, speed: 1.0, alpha: 0.34, color: "20, 165, 235" },
-        { amp: 7 + energy * 26,  freq: 0.032, speed: -1.35, alpha: 0.45, color: "45, 210, 255" },
-        { amp: 5 + energy * 18,  freq: 0.045, speed: 1.7, alpha: 0.58, color: "125, 240, 255" }
+        { amp: smoothEnergy * 78, freq: 0.018, speed: 0.9,  alpha: 0.36, color: "12, 130, 215",  offsetY: -18 },
+        { amp: smoothEnergy * 64, freq: 0.026, speed: -1.3, alpha: 0.46, color: "25, 185, 245",  offsetY: 0 },
+        { amp: smoothEnergy * 48, freq: 0.038, speed: 1.75, alpha: 0.56, color: "65, 225, 255",  offsetY: 16 },
+        { amp: smoothEnergy * 34, freq: 0.055, speed: -2.1, alpha: 0.66, color: "145, 245, 255", offsetY: 32 }
     ];
 
     waveLayers.forEach((layer, idx) => {
-        ctx.beginPath();
-        const startX = cx - radius - 10;
-        const endX = cx + radius + 10;
-        ctx.moveTo(startX, cy + radius + 10);
+        const startX = cx - radius - 16;
+        const endX = cx + radius + 16;
 
-        for (let x = startX; x <= endX; x += 6) {
+        const computeWaveY = (x) => {
+            if (!isPlaying || !data) {
+                return baseWaterLineY + layer.offsetY;
+            }
             const normX = (x - cx) / radius;
-            const binIdx = data && isPlaying
-                ? Math.min(data.length - 1, Math.floor(Math.abs(normX) * (data.length * 0.6)))
-                : 0;
-            const localAmp = isPlaying && data ? (data[binIdx] / 255) * 24 : 0;
+            const binIdx = Math.min(
+                data.length - 1,
+                Math.floor(Math.abs(normX) * (data.length * 0.55))
+            );
+            const rawBin = data[binIdx] / 255;
+            const binBoost = Math.pow(rawBin * 3.4, 0.42) * 58;
 
-            const activeWave = isPlaying
-                ? Math.sin(x * layer.freq + wavePhase * layer.speed + idx) * layer.amp +
-                  Math.cos(x * 0.015 - wavePhase * 0.7) * (localAmp * 0.6)
-                : 0;
+            const primary = Math.sin(x * layer.freq + wavePhase * layer.speed + idx * 1.4) * layer.amp;
+            const secondary = Math.cos(x * (layer.freq * 1.9) - wavePhase * (layer.speed * 0.75)) * (layer.amp * 0.42);
+            const localSpike = Math.sin(x * 0.07 + wavePhase * 2.4) * binBoost;
 
-            const y = baseWaterLineY + idx * 14 + activeWave;
-            ctx.lineTo(x, y);
+            return baseWaterLineY + layer.offsetY + primary + secondary + localSpike;
+        };
+
+        ctx.beginPath();
+        ctx.moveTo(startX, cy + radius + 20);
+        for (let x = startX; x <= endX; x += 4) {
+            ctx.lineTo(x, computeWaveY(x));
         }
-
-        ctx.lineTo(endX, cy + radius + 10);
+        ctx.lineTo(endX, cy + radius + 20);
         ctx.closePath();
 
-        ctx.fillStyle = `rgba(${layer.color}, ${layer.alpha})`;
+        const waterGrad = ctx.createLinearGradient(0, baseWaterLineY - 70, 0, cy + radius);
+        waterGrad.addColorStop(0, `rgba(${layer.color}, ${layer.alpha})`);
+        waterGrad.addColorStop(1, `rgba(4, 38, 82, ${Math.min(0.88, layer.alpha + 0.25)})`);
+        ctx.fillStyle = waterGrad;
         ctx.fill();
 
-
         ctx.beginPath();
-        for (let x = startX; x <= endX; x += 6) {
-            const normX = (x - cx) / radius;
-            const binIdx = data && isPlaying
-                ? Math.min(data.length - 1, Math.floor(Math.abs(normX) * (data.length * 0.6)))
-                : 0;
-            const localAmp = isPlaying && data ? (data[binIdx] / 255) * 24 : 0;
-
-            const activeWave = isPlaying
-                ? Math.sin(x * layer.freq + wavePhase * layer.speed + idx) * layer.amp +
-                  Math.cos(x * 0.015 - wavePhase * 0.7) * (localAmp * 0.6)
-                : 0;
-
-            const y = baseWaterLineY + idx * 14 + activeWave;
+        for (let x = startX; x <= endX; x += 4) {
+            const y = computeWaveY(x);
             if (x === startX) ctx.moveTo(x, y);
             else ctx.lineTo(x, y);
         }
-        ctx.strokeStyle = `rgba(210, 252, 255, ${isPlaying ? 0.55 + energy * 0.35 : 0.25})`;
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = `rgba(220, 254, 255, ${isPlaying ? 0.35 + smoothEnergy * 0.6 : 0.18})`;
+        ctx.lineWidth = isPlaying ? 1.6 + smoothEnergy * 2.2 : 1.2;
         ctx.stroke();
     });
 
-
+    // 3. Rising bubbles only while audio is playing
     for (const b of bubbles) {
         if (isPlaying) {
-            b.yNorm -= b.speed * (0.7 + energy * 2.2);
-            b.wobble += 0.05;
+            b.yNorm -= b.speed * (0.5 + smoothEnergy * 4.5);
+            b.wobble += 0.04 + smoothEnergy * 0.12;
             if (b.yNorm < -0.95) {
-                b.yNorm = 0.9;
-                b.xNorm = Math.random() * 1.4 - 0.7;
+                b.yNorm = 0.92;
+                b.xNorm = Math.random() * 1.5 - 0.75;
             }
         }
-        const bx = cx + b.xNorm * radius * 0.75 + Math.sin(b.wobble) * 5;
-        const by = cy + b.yNorm * radius * 0.75;
-        const dist = Math.hypot(bx - cx, by - cy);
-        if (dist < radius - 4) {
+        const bx = cx + b.xNorm * radius * 0.78 + (isPlaying ? Math.sin(b.wobble) * (4 + smoothEnergy * 10) : 0);
+        const by = cy + b.yNorm * radius * 0.78;
+        if (Math.hypot(bx - cx, by - cy) < radius - 5) {
             ctx.beginPath();
-            ctx.arc(bx, by, b.r + (isPlaying ? energy * 1.8 : 0), 0, Math.PI * 2);
-            ctx.strokeStyle = "rgba(225, 252, 255, 0.55)";
+            ctx.arc(bx, by, b.r + smoothEnergy * 2.5, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(220, 252, 255, ${isPlaying ? 0.35 + smoothEnergy * 0.5 : 0.22})`;
             ctx.lineWidth = 1.2;
             ctx.stroke();
         }
     }
 
-
+    // 4. Glass globe shading & highlight
     const innerShade = ctx.createRadialGradient(
         cx - radius * 0.25,
         cy - radius * 0.25,
-        radius * 0.2,
+        radius * 0.18,
         cx,
         cy,
         radius
     );
-    innerShade.addColorStop(0, "rgba(255, 255, 255, 0.08)");
-    innerShade.addColorStop(0.75, "rgba(0, 20, 40, 0.05)");
-    innerShade.addColorStop(1, "rgba(0, 12, 28, 0.55)");
+    innerShade.addColorStop(0, "rgba(255, 255, 255, 0.09)");
+    innerShade.addColorStop(0.76, "rgba(0, 24, 48, 0.04)");
+    innerShade.addColorStop(1, "rgba(0, 10, 24, 0.58)");
     ctx.fillStyle = innerShade;
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.fill();
-
 
     ctx.save();
     ctx.beginPath();
@@ -284,22 +293,19 @@ function drawStillOrAnimatedFrame() {
     ctx.fill();
     ctx.restore();
 
-    ctx.restore(); // end globe clip
+    ctx.restore();
 
-
+    // Outer globe rim
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(165, 238, 255, 0.55)";
+    ctx.strokeStyle = "rgba(170, 242, 255, 0.58)";
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    requestAnimationFrame(drawStillOrAnimatedFrame);
+    requestAnimationFrame(render);
 }
 
-bgImage.onload = () => {
-
-};
-drawStillOrAnimatedFrame();
+render();
 </script>
 </body>
 </html>
