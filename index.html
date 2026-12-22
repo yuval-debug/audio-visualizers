@@ -19,6 +19,7 @@ file.onchange = () => { // makes the function run whenever you upload a file
     if (!file.files.length) return; // only run if a file was selected
 
     audio.src = URL.createObjectURL(file.files[0]); // turn your audio into usable data for your script
+    audio.load();
 };
 
 let audioCtx; // lets us interact with the browser's audio
@@ -67,3 +68,6 @@ function draw() { // define a function called 'draw'
 
     requestAnimationFrame(draw); // keep calling draw() on each screen frame
 }
+</script>
+</body>
+</html>
