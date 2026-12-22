@@ -2,12 +2,29 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Audio Visualizer</title>
+    <title>Audio Visualizer — Wireframe Water</title>
+    <style>
+        body {
+            margin: 0;
+            background: #000000;
+            color: #cfd8ff;
+            font-family: system-ui, -apple-system, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
+            padding: 20px;
+        }
+        canvas {
+            background: #000000;
+            max-width: 100%;
+        }
+    </style>
 </head>
 <body>
     <input type="file" id="file" accept="audio/*">
     <audio id="audio" controls></audio>
-    <canvas id="canvas" width="800" height="300"></canvas>
+    <canvas id="canvas" width="900" height="500"></canvas>
 
 <script>
 const file = document.getElementById("file"); // file uploader
@@ -37,7 +54,7 @@ audio.onplay = () => { // upon playing the song
         analyzer.connect(audioCtx.destination); // send to your speakers
 
         analyzer.fftSize = 256; // 128 frequency bars
-        analyzer.smoothingTimeConstant = 0.7; // slightly smoother motion
+        analyzer.smoothingTimeConstant = 0.82; // smooth water swell
 
         data = new Uint8Array(analyzer.frequencyBinCount); // array of frequencies!
 
@@ -50,20 +67,89 @@ audio.onplay = () => { // upon playing the song
 function draw() { // define a function called 'draw'
     analyzer.getByteFrequencyData(data); // updates the array with current frequency values
 
-    ctx.clearRect(0, 0, canvas.width, canvas.height); // clear any other rectangles
+    ctx.fillStyle = "#000000"; // clear with pure black
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    const barWidth = canvas.width / data.length; // define a bar width
+    const cols = 52;
+    const rows = 38;
+    const fov = 340;
+    const horizonY = canvas.height * 0.28;
+    const spacingX = 24;
+    const spacingZ = 18;
+    const time = performance.now() * 0.004;
 
-    for (let i = 0; i < data.length; i++) { // loop through all frequencies in our data
-        const height = (data[i] / 255) * canvas.height; // scale bar height to canvas
+    const centerCol = (cols - 1) / 2;
+    const centerRow = rows * 0.35;
 
-        ctx.fillStyle = `hsl(${(i / data.length) * 360 + 5}, 80%, 60%)`; // rainbow colour per bar
-        ctx.fillRect(
-            i * barWidth,
-            canvas.height - height,
-            Math.max(1, barWidth - 1),
-            height
-        ); // create one bar!
+    // Average low/mid frequencies for central peaks & ripples
+    let bassSum = 0;
+    const bassBins = Math.min(24, data.length);
+    for (let b = 0; b < bassBins; b++) {
+        bassSum += data[b];
+    }
+    const bassEnergy = bassSum / (bassBins * 255);
+
+    const points = [];
+
+    for (let r = 0; r < rows; r++) {
+        const rowPts = [];
+        const z = r * spacingZ + 40;
+        const scale = fov / (fov + z);
+
+        for (let c = 0; c < cols; c++) {
+            const dx = c - centerCol;
+            const dz = r - centerRow;
+            const distFromCenter = Math.hypot(dx, dz * 1.15);
+
+            // Map distance from center into frequency bins so peaks rise near the middle
+            const binRatio = Math.min(1, distFromCenter / (cols * 0.55));
+            const binIndex = Math.min(
+                data.length - 1,
+                Math.floor(binRatio * (data.length * 0.7))
+            );
+            const freqAmp = data[binIndex] / 255;
+
+            // Concentric water ripples + central peak lift
+            const ripple = Math.sin(distFromCenter * 0.55 - time * 1.4) * (8 + bassEnergy * 16);
+            const centralPeak = Math.exp(-Math.pow(distFromCenter / 9.5, 2)) * bassEnergy * 115;
+            const localWave = freqAmp * 55 * (1 - (r / rows) * 0.45);
+            const elevation = ripple + centralPeak + localWave;
+
+            const sx = canvas.width / 2 + dx * spacingX * scale;
+            const sy = horizonY + (r * spacingZ * 0.65 - elevation) * scale;
+
+            const intensity = Math.min(1, freqAmp * 0.75 + (centralPeak / 115) * 0.75);
+            rowPts.push({ x: sx, y: sy, intensity });
+        }
+
+        points.push(rowPts);
+    }
+
+    ctx.lineWidth = 1;
+
+    for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+            const p = points[r][c];
+            // Shift from deep violet (265) to bright cyan (185) on high peaks
+            const hue = 265 - p.intensity * 80;
+            const lightness = 34 + p.intensity * 36;
+            const alpha = 0.45 + p.intensity * 0.5;
+            ctx.strokeStyle = `hsla(${hue}, 92%, ${lightness}%, ${alpha})`;
+
+            if (c + 1 < cols) {
+                ctx.beginPath();
+                ctx.moveTo(p.x, p.y);
+                ctx.lineTo(points[r][c + 1].x, points[r][c + 1].y);
+                ctx.stroke();
+            }
+
+            if (r + 1 < rows) {
+                ctx.beginPath();
+                ctx.moveTo(p.x, p.y);
+                ctx.lineTo(points[r + 1][c].x, points[r + 1][c].y);
+                ctx.stroke();
+            }
+        }
     }
 
     requestAnimationFrame(draw); // keep calling draw() on each screen frame
