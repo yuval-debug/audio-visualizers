@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Audio Visualizer — Restless Water Mesh</title>
+    <title>Bikini Bottom Globe Visualizer</title>
     <style>
         * {
             box-sizing: border-box;
@@ -14,8 +14,8 @@
             width: 100%;
             height: 100%;
             overflow: hidden;
-            background: #000000;
-            color: #d8f8ff;
+            background: radial-gradient(circle at 50% 35%, #07192c 0%, #020812 75%);
+            color: #e6f9ff;
             font-family: system-ui, -apple-system, sans-serif;
         }
         #canvas {
@@ -24,7 +24,6 @@
             width: 100vw;
             height: 100vh;
             display: block;
-            background: #000000;
         }
         .controls {
             position: fixed;
@@ -38,10 +37,10 @@
             justify-content: center;
             gap: 10px;
             padding: 8px 14px;
-            border-radius: 10px;
-            background: rgba(5, 10, 20, 0.72);
-            border: 1px solid rgba(80, 220, 255, 0.25);
-            backdrop-filter: blur(6px);
+            border-radius: 12px;
+            background: rgba(4, 16, 30, 0.78);
+            border: 1px solid rgba(120, 225, 255, 0.3);
+            backdrop-filter: blur(8px);
         }
         input[type="file"] {
             max-width: 210px;
@@ -61,10 +60,14 @@
     <canvas id="canvas"></canvas>
 
 <script>
-const file = document.getElementById("file"); // file uploader
-const audio = document.getElementById("audio"); // you play audio through this
-const canvas = document.getElementById("canvas"); // the tag we draw our visualizer to
-const ctx = canvas.getContext("2d"); // allows us to draw to the canvas
+const file = document.getElementById("file");
+const audio = document.getElementById("audio");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+// Load the Bikini Bottom scene image so it stays baked into the globe
+const bgImage = new Image();
+bgImage.src = "image_94ce3c.jpg";
 
 function resizeCanvas() {
     canvas.width = window.innerWidth;
@@ -73,151 +76,230 @@ function resizeCanvas() {
 resizeCanvas();
 window.addEventListener("resize", resizeCanvas);
 
-// Subtle fixed starfield in the upper sky
-const stars = Array.from({ length: 140 }, () => ({
-    x: Math.random(),
-    y: Math.random() * 0.42,
-    r: Math.random() * 1.3 + 0.3,
-    a: Math.random() * 0.65 + 0.15
-}));
-
-file.onchange = () => { // makes the function run whenever you upload a file
-    if (!file.files.length) return; // only run if a file was selected
-
-    audio.src = URL.createObjectURL(file.files[0]); // turn your audio into usable data for your script
+file.onchange = () => {
+    if (!file.files.length) return;
+    audio.src = URL.createObjectURL(file.files[0]);
     audio.load();
 };
 
-let audioCtx; // lets us interact with the browser's audio
-let analyzer; // the audio analyzer!
-let data; // frequency data
+let audioCtx;
+let analyzer;
+let data;
+let isPlaying = false;
+let wavePhase = 0;
 
-audio.onplay = () => { // upon playing the song
-    if (!audioCtx) { // make sure everything is only initialized once
-        audioCtx = new AudioContext(); // if the browser-audio connection doesn't exist, create it!
+const bubbles = Array.from({ length: 28 }, () => ({
+    xNorm: Math.random() * 1.6 - 0.8,
+    yNorm: Math.random() * 1.4 - 0.4,
+    r: Math.random() * 3.5 + 1.5,
+    speed: Math.random() * 0.004 + 0.002,
+    wobble: Math.random() * Math.PI * 2
+}));
 
-        const source = audioCtx.createMediaElementSource(audio); // audio source
+function initAudioIfNeeded() {
+    if (!audioCtx) {
+        audioCtx = new AudioContext();
+        const source = audioCtx.createMediaElementSource(audio);
         analyzer = audioCtx.createAnalyser();
 
-        source.connect(analyzer); // connect analyzer to the audio
-        analyzer.connect(audioCtx.destination); // send to your speakers
+        source.connect(analyzer);
+        analyzer.connect(audioCtx.destination);
 
-        analyzer.fftSize = 512; // 256 frequency bins for finer reactivity
-        analyzer.smoothingTimeConstant = 0.55; // lower = snappier, more sensitive response
+        analyzer.fftSize = 256;
+        analyzer.smoothingTimeConstant = 0.65;
 
-        data = new Uint8Array(analyzer.frequencyBinCount); // array of frequencies!
-
-        draw(); // start the draw loop once everything is set up
+        data = new Uint8Array(analyzer.frequencyBinCount);
     }
-
     audioCtx.resume();
+}
+
+audio.onplay = () => {
+    initAudioIfNeeded();
+    isPlaying = true;
 };
 
-function draw() { // define a function called 'draw'
-    analyzer.getByteFrequencyData(data); // updates the array with current frequency values
+audio.onpause = () => {
+    isPlaying = false;
+};
 
-    ctx.fillStyle = "#000000"; // clear with pure black
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+audio.onended = () => {
+    isPlaying = false;
+};
 
-    // Draw background stars
-    for (const s of stars) {
-        ctx.fillStyle = `rgba(210, 235, 255, ${s.a})`;
+function drawStillOrAnimatedFrame() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2 + 12;
+
+    const radius = Math.max(120, Math.min(canvas.width * 0.36, canvas.height * 0.38, 360));
+
+    let energy = 0;
+    if (isPlaying && analyzer && data) {
+        analyzer.getByteFrequencyData(data);
+        let sum = 0;
+        const count = Math.min(32, data.length);
+        for (let i = 0; i < count; i++) {
+            sum += data[i];
+        }
+        energy = Math.min(1, (sum / (count * 255)) * 1.65);
+        wavePhase += 0.06 + energy * 0.14;
+    }
+
+
+    const outerGlow = ctx.createRadialGradient(cx, cy, radius * 0.85, cx, cy, radius * 1.28);
+    outerGlow.addColorStop(0, `rgba(45, 200, 255, ${0.14 + energy * 0.18})`);
+    outerGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = outerGlow;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 1.28, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.clip();
+
+    if (bgImage.complete && bgImage.naturalWidth > 0) {
+        const scale = Math.max((radius * 2) / bgImage.naturalWidth, (radius * 2) / bgImage.naturalHeight);
+        const drawW = bgImage.naturalWidth * scale;
+        const drawH = bgImage.naturalHeight * scale;
+        ctx.drawImage(bgImage, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+    } else {
+        ctx.fillStyle = "#0b3b66";
+        ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+    }
+
+
+    const baseWaterLineY = cy + radius * 0.14 - energy * radius * 0.08;
+    const waveLayers = [
+        { amp: 10 + energy * 34, freq: 0.022, speed: 1.0, alpha: 0.34, color: "20, 165, 235" },
+        { amp: 7 + energy * 26,  freq: 0.032, speed: -1.35, alpha: 0.45, color: "45, 210, 255" },
+        { amp: 5 + energy * 18,  freq: 0.045, speed: 1.7, alpha: 0.58, color: "125, 240, 255" }
+    ];
+
+    waveLayers.forEach((layer, idx) => {
         ctx.beginPath();
-        ctx.arc(s.x * canvas.width, s.y * canvas.height, s.r, 0, Math.PI * 2);
+        const startX = cx - radius - 10;
+        const endX = cx + radius + 10;
+        ctx.moveTo(startX, cy + radius + 10);
+
+        for (let x = startX; x <= endX; x += 6) {
+            const normX = (x - cx) / radius;
+            const binIdx = data && isPlaying
+                ? Math.min(data.length - 1, Math.floor(Math.abs(normX) * (data.length * 0.6)))
+                : 0;
+            const localAmp = isPlaying && data ? (data[binIdx] / 255) * 24 : 0;
+
+            const activeWave = isPlaying
+                ? Math.sin(x * layer.freq + wavePhase * layer.speed + idx) * layer.amp +
+                  Math.cos(x * 0.015 - wavePhase * 0.7) * (localAmp * 0.6)
+                : 0;
+
+            const y = baseWaterLineY + idx * 14 + activeWave;
+            ctx.lineTo(x, y);
+        }
+
+        ctx.lineTo(endX, cy + radius + 10);
+        ctx.closePath();
+
+        ctx.fillStyle = `rgba(${layer.color}, ${layer.alpha})`;
         ctx.fill();
-    }
 
-    const cols = 76;
-    const rows = 54;
-    const fov = Math.min(canvas.width, canvas.height) * 0.62;
-    const horizonY = canvas.height * 0.34;
-    const spacingX = (canvas.width / cols) * 1.55;
-    const spacingZ = (canvas.height / rows) * 0.72;
-    const time = performance.now() * 0.0055;
 
-    const centerCol = (cols - 1) / 2;
-    const centerRow = rows * 0.34;
+        ctx.beginPath();
+        for (let x = startX; x <= endX; x += 6) {
+            const normX = (x - cx) / radius;
+            const binIdx = data && isPlaying
+                ? Math.min(data.length - 1, Math.floor(Math.abs(normX) * (data.length * 0.6)))
+                : 0;
+            const localAmp = isPlaying && data ? (data[binIdx] / 255) * 24 : 0;
 
-    // Higher-sensitivity bass & low-mid energy
-    let bassSum = 0;
-    const bassBins = Math.min(36, data.length);
-    for (let b = 0; b < bassBins; b++) {
-        bassSum += data[b];
-    }
-    const rawBass = bassSum / (bassBins * 255);
-    const bassEnergy = Math.min(1, Math.pow(rawBass * 1.45, 0.8));
+            const activeWave = isPlaying
+                ? Math.sin(x * layer.freq + wavePhase * layer.speed + idx) * layer.amp +
+                  Math.cos(x * 0.015 - wavePhase * 0.7) * (localAmp * 0.6)
+                : 0;
 
-    const points = [];
-
-    for (let r = 0; r < rows; r++) {
-        const rowPts = [];
-        const z = r * spacingZ + 35;
-        const scale = fov / (fov + z);
-
-        for (let c = 0; c < cols; c++) {
-            const dx = c - centerCol;
-            const dz = r - centerRow;
-            const normDist = Math.hypot(dx / (cols * 0.5), dz / (rows * 0.5));
-            const radialCells = Math.hypot(dx, dz * 1.1);
-
-            // Map radial distance into frequency bins with sensitivity boost
-            const binIndex = Math.min(
-                data.length - 1,
-                Math.floor(Math.min(1, normDist * 0.9) * (data.length * 0.75))
-            );
-            const rawAmp = data[binIndex] / 255;
-            const amp = Math.min(1, Math.pow(rawAmp * 1.5, 0.75));
-
-            // Dome bulge + expanding rings + restless audio peaks
-            const dome = Math.exp(-Math.pow(radialCells / 12.5, 2)) * (26 + bassEnergy * 155);
-            const ringWave = Math.sin(radialCells * 0.65 - time * 1.7) * (10 + bassEnergy * 28);
-            const choppyWave = Math.sin(c * 0.45 + time) * Math.cos(r * 0.35 - time * 0.8) * 10;
-            const freqSpike = amp * 125 * (1 - (r / rows) * 0.3);
-
-            const elevation = dome + ringWave + choppyWave + freqSpike;
-
-            // Slight horizon curve so the distant edge arcs like a wide horizon
-            const horizonCurve = Math.pow(dx / (cols * 0.5), 2) * 28 * (1 - r / rows);
-
-            const sx = canvas.width / 2 + dx * spacingX * scale;
-            const sy = horizonY + horizonCurve + (r * spacingZ * 0.85 - elevation) * scale;
-
-            const intensity = Math.min(1, amp * 0.85 + (elevation / 170) * 0.65);
-            rowPts.push({ x: sx, y: sy, intensity });
+            const y = baseWaterLineY + idx * 14 + activeWave;
+            if (x === startX) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
         }
+        ctx.strokeStyle = `rgba(210, 252, 255, ${isPlaying ? 0.55 + energy * 0.35 : 0.25})`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    });
 
-        points.push(rowPts);
-    }
 
-    ctx.lineWidth = 1.05;
-
-    for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-            const p = points[r][c];
-            // Shift from deep blue/indigo (215) -> cyan (180) -> bright aqua-green (145) on strong peaks
-            const hue = 215 - p.intensity * 70;
-            const lightness = 42 + p.intensity * 32;
-            const alpha = 0.5 + p.intensity * 0.5;
-            ctx.strokeStyle = `hsla(${hue}, 95%, ${lightness}%, ${alpha})`;
-
-            if (c + 1 < cols) {
-                ctx.beginPath();
-                ctx.moveTo(p.x, p.y);
-                ctx.lineTo(points[r][c + 1].x, points[r][c + 1].y);
-                ctx.stroke();
+    for (const b of bubbles) {
+        if (isPlaying) {
+            b.yNorm -= b.speed * (0.7 + energy * 2.2);
+            b.wobble += 0.05;
+            if (b.yNorm < -0.95) {
+                b.yNorm = 0.9;
+                b.xNorm = Math.random() * 1.4 - 0.7;
             }
-
-            if (r + 1 < rows) {
-                ctx.beginPath();
-                ctx.moveTo(p.x, p.y);
-                ctx.lineTo(points[r + 1][c].x, points[r + 1][c].y);
-                ctx.stroke();
-            }
+        }
+        const bx = cx + b.xNorm * radius * 0.75 + Math.sin(b.wobble) * 5;
+        const by = cy + b.yNorm * radius * 0.75;
+        const dist = Math.hypot(bx - cx, by - cy);
+        if (dist < radius - 4) {
+            ctx.beginPath();
+            ctx.arc(bx, by, b.r + (isPlaying ? energy * 1.8 : 0), 0, Math.PI * 2);
+            ctx.strokeStyle = "rgba(225, 252, 255, 0.55)";
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
         }
     }
 
-    requestAnimationFrame(draw); // keep calling draw() on each screen frame
+
+    const innerShade = ctx.createRadialGradient(
+        cx - radius * 0.25,
+        cy - radius * 0.25,
+        radius * 0.2,
+        cx,
+        cy,
+        radius
+    );
+    innerShade.addColorStop(0, "rgba(255, 255, 255, 0.08)");
+    innerShade.addColorStop(0.75, "rgba(0, 20, 40, 0.05)");
+    innerShade.addColorStop(1, "rgba(0, 12, 28, 0.55)");
+    ctx.fillStyle = innerShade;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(
+        cx - radius * 0.32,
+        cy - radius * 0.36,
+        radius * 0.34,
+        radius * 0.16,
+        -Math.PI / 5,
+        0,
+        Math.PI * 2
+    );
+    ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore(); // end globe clip
+
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(165, 238, 255, 0.55)";
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    requestAnimationFrame(drawStillOrAnimatedFrame);
 }
+
+bgImage.onload = () => {
+
+};
+drawStillOrAnimatedFrame();
 </script>
 </body>
 </html>
