@@ -32,10 +32,11 @@ audio.onplay = () => { // upon playing the song
         const source = audioCtx.createMediaElementSource(audio); // audio source
         analyzer = audioCtx.createAnalyser();
 
-        source.connect(analyzer); // connect analyzer to the audio 
+        source.connect(analyzer); // connect analyzer to the audio
         analyzer.connect(audioCtx.destination); // send to your speakers
 
-        analyzer.fftSize = 128; // scary fast fourier transform, the math that lets this happen
+        analyzer.fftSize = 256; // 128 frequency bars
+        analyzer.smoothingTimeConstant = 0.7; // slightly smoother motion
 
         data = new Uint8Array(analyzer.frequencyBinCount); // array of frequencies!
 
@@ -46,23 +47,23 @@ audio.onplay = () => { // upon playing the song
 };
 
 function draw() { // define a function called 'draw'
-    analyzer.getByteFrequencyData(data);
+    analyzer.getByteFrequencyData(data); // updates the array with current frequency values
 
     ctx.clearRect(0, 0, canvas.width, canvas.height); // clear any other rectangles
 
     const barWidth = canvas.width / data.length; // define a bar width
 
     for (let i = 0; i < data.length; i++) { // loop through all frequencies in our data
-        const height = data[i];
+        const height = (data[i] / 255) * canvas.height; // scale bar height to canvas
 
+        ctx.fillStyle = `hsl(${(i / data.length) * 360 + 5}, 80%, 60%)`; // rainbow colour per bar
         ctx.fillRect(
             i * barWidth,
             canvas.height - height,
-            barWidth - 1,
+            Math.max(1, barWidth - 1),
             height
         ); // create one bar!
     }
 
     requestAnimationFrame(draw); // keep calling draw() on each screen frame
 }
-</script>
